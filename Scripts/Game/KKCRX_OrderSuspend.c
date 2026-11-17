@@ -846,6 +846,26 @@ modded class SCR_AIAttackBehavior
 		// CRX calls the base wait directly, so Koopky's zero never lands.
 		m_fWaitTime.m_Value = 0;
 	}
+
+	override void OnActionSelected()
+	{
+		// CRX's base selection lowers the rifle while the mode is still
+		// autonomous. A clear or a garrison shot can be on this behavior.
+		if (
+			m_Utility &&
+			(
+				KKCRX_HouseOwns(m_Utility.m_OwnerEntity) ||
+				KKCRX_HouseOwns(m_Utility.GetOwner()) ||
+				KKCRX_RifleStaysUp(m_Utility.m_OwnerEntity, m_Utility.GetOwner())
+			)
+		)
+		{
+			vanilla.OnActionSelected();
+			return;
+		}
+
+		super.OnActionSelected();
+	}
 }
 
 modded class SCR_AIMoveIndividuallyBehavior
@@ -883,13 +903,10 @@ modded class SCR_AIMoveIndividuallyBehavior
 		// and a player command is one, to 70 or 90 once he has a target.
 		// That drop is the shuffle, and it starts before the room gun
 		// owns the shot.
-		bool onHouse =
-			KK_GarrisonHold.UseRoomCombat() &&
-			(
-				KK_GarrisonHold.OrderOwnsBehavior(body) ||
-				(m_Utility && KK_GarrisonHold.OrderOwnsBehavior(m_Utility.GetOwner()))
-			);
-		if (onHouse)
+		bool ownsMove =
+			KKCRX_OwnsMove(body) ||
+			(m_Utility && KKCRX_OwnsMove(m_Utility.GetOwner()));
+		if (ownsMove)
 		{
 			m_bUseCombatMove = false;
 			return vanilla.CustomEvaluate();
@@ -936,8 +953,8 @@ modded class SCR_AIMoveIndividuallyBehavior
 		if (
 			m_Utility &&
 			(
-				KKCRX_HouseOwns(m_Utility.m_OwnerEntity) ||
-				KKCRX_HouseOwns(m_Utility.GetOwner())
+				KKCRX_OwnsMove(m_Utility.m_OwnerEntity) ||
+				KKCRX_OwnsMove(m_Utility.GetOwner())
 			)
 		)
 			vanilla.OnActionSelected();
@@ -1203,13 +1220,93 @@ modded class SCR_AICombatMoveLogicBase
 
 	protected override bool SuppressedInCoverCondition()
 	{
-		if (KKCRX_IsHoldingPost(m_Entity) || KKCRX_IsHoldingPost(m_ControlledEntity))
-			return false;
-
-		if (KKCRX_IsTakeCoverLocked(m_Entity) || KKCRX_IsTakeCoverLocked(m_ControlledEntity))
+		if (KKCRX_OwnsMove(m_Entity) || KKCRX_OwnsMove(m_ControlledEntity))
 			return false;
 
 		return super.SuppressedInCoverCondition();
+	}
+
+	// CRX turns a close-range "useless cover" step into its own sprint.
+	protected override void PushRequestLeaveUselessCover()
+	{
+		if (KKCRX_OwnsMove(m_Entity) || KKCRX_OwnsMove(m_ControlledEntity))
+		{
+			vanilla.PushRequestLeaveUselessCover();
+			return;
+		}
+
+		super.PushRequestLeaveUselessCover();
+	}
+
+	// Close range, CRX starts a step away from the target at about 5 m.
+	protected override bool MoveFromTargetCondition()
+	{
+		if (KKCRX_OwnsMove(m_Entity) || KKCRX_OwnsMove(m_ControlledEntity))
+			return vanilla.MoveFromTargetCondition();
+
+		return super.MoveFromTargetCondition();
+	}
+
+	// Friendly-fire avoidance becomes a short backward cover step.
+	protected override void PushRequestFFAvoidance()
+	{
+		if (KKCRX_OwnsMove(m_Entity) || KKCRX_OwnsMove(m_ControlledEntity))
+		{
+			vanilla.PushRequestFFAvoidance();
+			return;
+		}
+
+		super.PushRequestFFAvoidance();
+	}
+}
+
+// After a few seconds stopped, CRX starts a cover search of its own.
+modded class SCR_AICombatMoveLogic_Attack
+{
+	protected override bool MoveToNextPosCondition()
+	{
+		if (KKCRX_OwnsMove(m_Entity) || KKCRX_OwnsMove(m_ControlledEntity))
+			return vanilla.MoveToNextPosCondition();
+
+		return super.MoveToNextPosCondition();
+	}
+
+	protected override bool ResolveFailMoveIfNoCover()
+	{
+		if (KKCRX_OwnsMove(m_Entity) || KKCRX_OwnsMove(m_ControlledEntity))
+			return vanilla.ResolveFailMoveIfNoCover();
+
+		return super.ResolveFailMoveIfNoCover();
+	}
+
+	protected override float ResolveStoppedWaitTime(bool inCover, EAIThreatState threat, EWeaponType weaponType)
+	{
+		if (KKCRX_OwnsMove(m_Entity) || KKCRX_OwnsMove(m_ControlledEntity))
+			return vanilla.ResolveStoppedWaitTime(inCover, threat, weaponType);
+
+		return super.ResolveStoppedWaitTime(inCover, threat, weaponType);
+	}
+
+	protected override void ThrowSmokeGrenadeCondition()
+	{
+		if (KKCRX_OwnsMove(m_Entity) || KKCRX_OwnsMove(m_ControlledEntity))
+		{
+			vanilla.ThrowSmokeGrenadeCondition();
+			return;
+		}
+
+		super.ThrowSmokeGrenadeCondition();
+	}
+
+	protected override void FleeCondition()
+	{
+		if (KKCRX_OwnsMove(m_Entity) || KKCRX_OwnsMove(m_ControlledEntity))
+		{
+			vanilla.FleeCondition();
+			return;
+		}
+
+		super.FleeCondition();
 	}
 }
 
@@ -1292,6 +1389,32 @@ bool KKCRX_HouseOwns(IEntity soldier)
 {
 	return KK_GarrisonHold.UseRoomCombat() &&
 		KK_GarrisonHold.OrderOwnsBehavior(soldier);
+}
+
+// A clear, garrison, attack, or take cover still owns the feet. CRX's
+// cover search and priority drop do not run for that soldier.
+bool KKCRX_OwnsMove(IEntity soldier)
+{
+	if (!soldier)
+		return false;
+
+	if (KKCRX_HouseOwns(soldier) || KKCRX_OnRoute(soldier) || KKCRX_IsTakeCoverLocked(soldier))
+		return true;
+
+	if (KK_GarrisonHold.IsClearing(soldier) || KK_GarrisonHold.IsPinned(soldier))
+		return true;
+
+	if (KK_GarrisonHold.IsAdvancing(soldier) || KK_GarrisonHold.IsEngageStopped(soldier))
+		return true;
+
+	if (
+		KK_GarrisonHold.IsCoverApproach(soldier) ||
+		KK_GarrisonHold.IsBoundSprint(soldier) ||
+		KK_GarrisonHold.IsRecalled(soldier)
+	)
+		return true;
+
+	return KK_GarrisonHold.AttackWeaponStaysUp(soldier);
 }
 
 bool KKCRX_IsHoldingPost(IEntity soldier)
@@ -1917,6 +2040,8 @@ modded class SCR_AIUtilityComponent
 
 			KK_GarrisonHold.ConsiderTopOff(soldier);
 			KK_GarrisonHold.KeepClearWeaponRaised(soldier);
+			if (KKCRX_RifleStaysUp(soldier, GetOwner()))
+				KKCRX_HoldWeaponMode(soldier);
 		}
 
 		return result;
@@ -1933,7 +2058,7 @@ modded class SCR_AICharacterSetMovementSpeed
 
 		// CRX writes the speed after the route has set it.
 		ENodeResult result;
-		if (KKCRX_HouseOwns(body) || KKCRX_HouseOwns(owner))
+		if (KKCRX_OwnsMove(body) || KKCRX_OwnsMove(owner))
 			result = vanilla.EOnTaskSimulate(owner, dt);
 		else
 			result = super.EOnTaskSimulate(owner, dt);
@@ -1967,6 +2092,12 @@ modded class SCR_AICharacterSetMovementSpeed
 				SCR_ChimeraAIAgent moving = SCR_ChimeraAIAgent.Cast(owner);
 				if (moving)
 					KK_GarrisonHold.ApplyMoveFire(moving.m_UtilityComponent);
+
+				IEntity shooter = body;
+				if (!shooter)
+					shooter = owner;
+				if (KKCRX_RifleStaysUp(shooter, owner))
+					KKCRX_HoldWeaponMode(shooter);
 			}
 			else
 			{
@@ -2081,6 +2212,11 @@ modded class SCR_AISetWeaponRaised
 			if (soldier)
 				KK_GarrisonHold.ApplyMoveFire(soldier.m_UtilityComponent);
 
+			IEntity shooter = body;
+			if (!shooter)
+				shooter = owner;
+			if (KKCRX_RifleStaysUp(shooter, owner))
+				KKCRX_HoldWeaponMode(shooter);
 			return ENodeResult.SUCCESS;
 		}
 
@@ -2649,7 +2785,37 @@ modded class SCR_AICombatMoveState
 			return;
 		}
 
+		// CRX rewrites a suppressed move into a cover sprint. The order
+		// keeps the request the base game built.
+		if (m_UtilityComponent && KKCRX_OwnsMove(m_UtilityComponent.m_OwnerEntity))
+		{
+			vanilla.ApplyNewRequest(request);
+			return;
+		}
+
 		super.ApplyNewRequest(request);
+	}
+
+	override void ApplyRequestChangeStanceOutsideCover(ECharacterStance stance)
+	{
+		if (m_UtilityComponent && KKCRX_OwnsMove(m_UtilityComponent.m_OwnerEntity))
+		{
+			vanilla.ApplyRequestChangeStanceOutsideCover(stance);
+			return;
+		}
+
+		super.ApplyRequestChangeStanceOutsideCover(stance);
+	}
+
+	override void ApplyRequestChangeStanceInCover(bool exposed)
+	{
+		if (m_UtilityComponent && KKCRX_OwnsMove(m_UtilityComponent.m_OwnerEntity))
+		{
+			vanilla.ApplyRequestChangeStanceInCover(exposed);
+			return;
+		}
+
+		super.ApplyRequestChangeStanceInCover(exposed);
 	}
 
 	override void EnableAiming(bool enable)
@@ -2667,5 +2833,54 @@ modded class SCR_AICombatMoveState
 		}
 
 		super.EnableAiming(enable);
+	}
+}
+
+// CRX changes stance from the combat-move request, including forcing a crouch.
+// CRX accepts a cover search from the group's cover chance.
+modded class SCR_AIFindCover
+{
+	override ENodeResult EOnTaskSimulate(AIAgent owner, float dt)
+	{
+		IEntity body = m_Entity;
+		if (!body && owner)
+			body = owner.GetControlledEntity();
+
+		if (KKCRX_OwnsMove(body) || KKCRX_OwnsMove(owner))
+			return vanilla.EOnTaskSimulate(owner, dt);
+
+		return super.EOnTaskSimulate(owner, dt);
+	}
+}
+
+modded class SCR_AISetStance
+{
+	override ENodeResult EOnTaskSimulate(AIAgent owner, float dt)
+	{
+		IEntity body = m_Entity;
+		if (!body && owner)
+			body = owner.GetControlledEntity();
+
+		if (KKCRX_OwnsMove(body) || KKCRX_OwnsMove(owner))
+			return vanilla.EOnTaskSimulate(owner, dt);
+
+		return super.EOnTaskSimulate(owner, dt);
+	}
+}
+
+// CRX replaces the group speed when movement is not autonomous.
+modded class SCR_AIGroupSetMovementSpeed
+{
+	override ENodeResult EOnTaskSimulate(AIAgent owner, float dt)
+	{
+		SCR_AIGroup group = SCR_AIGroup.Cast(owner);
+		if (group)
+		{
+			AIAgent leader = group.GetLeaderAgent();
+			if (leader && (KKCRX_OwnsMove(leader) || KKCRX_OwnsMove(leader.GetControlledEntity())))
+				return vanilla.EOnTaskSimulate(owner, dt);
+		}
+
+		return super.EOnTaskSimulate(owner, dt);
 	}
 }
