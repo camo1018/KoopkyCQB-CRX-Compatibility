@@ -2064,9 +2064,19 @@ modded class SCR_AICharacterSetMovementSpeed
 			result = super.EOnTaskSimulate(owner, dt);
 
 		// CRX writes the speed from the tree after the order. An aimed
-		// bound was coming out as a walk. Put the sprint back after the
-		// tree has accepted the move. The rifle-up node can sit on a tree
+		// step comes out as a walk. vanilla skips the restore in the base
+		// mod, so put the order's speed back here. A bound still has to be
+		// a sprint, and a recall a run. The rifle-up node can sit on a tree
 		// CRX no longer uses for this step, so the jog and the hold raise here.
+		if (KK_GarrisonHold.HealingNow(body) || KK_GarrisonHold.HealingNow(owner))
+		{
+			IEntity healer = body;
+			if (!healer)
+				healer = owner;
+			KK_GarrisonHold.HoldForHeal(healer);
+			return result;
+		}
+
 		if (KK_GarrisonHold.IsBoundSprint(body) || KK_GarrisonHold.IsBoundSprint(owner))
 			KKCRX_KeepBoundSprint(body);
 		else if (KK_GarrisonHold.IsRecalled(body) || KK_GarrisonHold.IsRecalled(owner))
@@ -2077,6 +2087,8 @@ modded class SCR_AICharacterSetMovementSpeed
 		}
 		else
 		{
+			KK_GarrisonHold.RestoreOrderedSpeed(body);
+			KK_GarrisonHold.RestoreOrderedSpeed(owner);
 			KKCRX_HoldPinned(body);
 			KKCRX_HoldPinned(owner);
 			KKCRX_HoldEngageStop(body);
