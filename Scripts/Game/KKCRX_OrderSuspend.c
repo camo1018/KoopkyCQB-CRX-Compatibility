@@ -652,7 +652,7 @@ modded class SCR_AICombatComponent
 		IEntity sprinting = GetOwner();
 		if (
 			sprinting &&
-			KK_GarrisonHold.IsBoundSprint(sprinting) &&
+			(KK_GarrisonHold.IsBoundSprint(sprinting) || KK_GarrisonHold.IsCoverScramble(sprinting)) &&
 			!KK_GarrisonHold.EngageOwnsTurn(sprinting)
 		)
 		{
@@ -663,6 +663,8 @@ modded class SCR_AICombatComponent
 			outSelectedTargetChanged = false;
 			vector lane;
 			if (KK_GarrisonHold.GetSprintLook(sprinting, lane))
+				m_SelectedTargetDestinationPos = lane;
+			else if (KK_GarrisonHold.SprintFacing(sprinting, lane))
 				m_SelectedTargetDestinationPos = lane;
 			return;
 		}
@@ -1721,7 +1723,10 @@ bool KKCRX_OnRoute(IEntity soldier)
 // Either one turns into a strafe when the head goes to a target.
 bool KKCRX_IsDashing(IEntity soldier)
 {
-	return KK_GarrisonHold.IsBoundSprint(soldier) || KK_GarrisonHold.IsRecalled(soldier);
+	return KK_GarrisonHold.IsBoundSprint(soldier) ||
+		KK_GarrisonHold.IsCoverScramble(soldier) ||
+		KK_GarrisonHold.SprintBeforeReload(soldier) ||
+		KK_GarrisonHold.IsRecalled(soldier);
 }
 
 bool KKCRX_IsReloadDash(IEntity soldier)
