@@ -2517,8 +2517,9 @@ modded class SCR_AILookAction
 
 			if (!haveLane)
 			{
+				m_bKKLaneHeld = false;
 				outCanLook = false;
-				outCancelLook = false;
+				outCancelLook = true;
 				outRestartLook = false;
 				outLookPos = vector.Zero;
 				outLookDuration = 0;
