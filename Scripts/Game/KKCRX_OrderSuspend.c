@@ -743,11 +743,16 @@ modded class SCR_AIAttackBehavior
 
 		// The bound is still his move. CRX's attack looks at the enemy and
 		// that look walks the sprint. A man held on the spot can still shoot.
+		// The cover wait and the settle are a combat move, so those keep
+		// the attack. The sprint itself still drops it.
 		if (
-			KKCRX_OnRoute(character) ||
-			KKCRX_OnRoute(agentEntity) ||
-			KK_GarrisonHold.IsCoverApproach(character) ||
-			KK_GarrisonHold.IsCoverApproach(agentEntity)
+			(
+				(KKCRX_OnRoute(character) || KKCRX_OnRoute(agentEntity)) &&
+				!KKCRX_CoverCombatMove(character) &&
+				!KKCRX_CoverCombatMove(agentEntity)
+			) ||
+			KK_GarrisonHold.IsCoverScramble(character) ||
+			KK_GarrisonHold.IsCoverScramble(agentEntity)
 		)
 			return 0;
 
@@ -828,7 +833,11 @@ modded class SCR_AIAttackBehavior
 			if (KK_GarrisonHold.IsPinned(agentEntity))
 				KK_GarrisonHold.SetPinned(agentEntity, true);
 		}
-		else if (steering)
+		else if (
+			steering ||
+			KKCRX_CoverCombatMove(character) ||
+			KKCRX_CoverCombatMove(agentEntity)
+		)
 		{
 			m_bUseCombatMove = true;
 		}
@@ -921,8 +930,20 @@ modded class SCR_AIMoveIndividuallyBehavior
 			(m_Utility && KKCRX_OwnsMove(m_Utility.GetOwner()));
 		if (ownsMove)
 		{
-			m_bUseCombatMove = false;
-			return vanilla.CustomEvaluate();
+			float ownedScore = vanilla.CustomEvaluate();
+			IEntity owned = body;
+			if (!owned && m_Utility)
+				owned = m_Utility.GetOwner();
+
+			// Until the cover path is ready, and on the last step onto
+			// the spot, the combat move is the travel. The sprint still
+			// keeps that flag off.
+			if (KKCRX_CoverCombatMove(owned) || (m_Utility && KKCRX_CoverCombatMove(m_Utility.GetOwner())))
+				m_bUseCombatMove = true;
+			else
+				m_bUseCombatMove = false;
+
+			return ownedScore;
 		}
 
 		// Take cover's own move has to keep running. A bound sprint does too.
@@ -935,14 +956,20 @@ modded class SCR_AIMoveIndividuallyBehavior
 				soldier = m_Utility.GetOwner();
 
 			// The bound's move is the sprint. Combat movement on that
-			// behavior is the strafe toward the enemy.
+			// behavior is the strafe toward the enemy. The cover wait
+			// is the other way: that combat move is the travel.
 			if (
 				KK_GarrisonHold.IsBoundSprint(soldier) ||
 				(m_Utility && KK_GarrisonHold.IsBoundSprint(m_Utility.GetOwner())) ||
-				KK_GarrisonHold.IsCoverApproach(soldier) ||
-				(m_Utility && KK_GarrisonHold.IsCoverApproach(m_Utility.GetOwner()))
+				KK_GarrisonHold.IsCoverScramble(soldier) ||
+				(m_Utility && KK_GarrisonHold.IsCoverScramble(m_Utility.GetOwner()))
 			)
 				m_bUseCombatMove = false;
+			else if (
+				KKCRX_CoverCombatMove(soldier) ||
+				(m_Utility && KKCRX_CoverCombatMove(m_Utility.GetOwner()))
+			)
+				m_bUseCombatMove = true;
 
 			KKCRX_KeepBoundSprint(soldier);
 			KKCRX_HoldPinned(soldier);
@@ -1137,13 +1164,24 @@ modded class SCR_AICombatMoveLogicBase
 			return ENodeResult.RUNNING;
 		}
 
+		// The last step onto the cover, and the wait before the sprint,
+		// are Koopky's combat move. Holding this node leaves that request
+		// running. CRX's own strafe does not replace it.
+		if (
+			KK_GarrisonHold.IsCoverSnap(body) ||
+			KK_GarrisonHold.IsCoverSnap(owner) ||
+			KKCRX_CoverCombatMove(body) ||
+			KKCRX_CoverCombatMove(owner)
+		)
+			return ENodeResult.RUNNING;
+
 		bool holdRoute =
 			KK_GarrisonHold.IsPinned(body) ||
 			KK_GarrisonHold.IsPinned(owner) ||
 			KK_GarrisonHold.IsEngageStopped(body) ||
 			KK_GarrisonHold.IsEngageStopped(owner) ||
-			KK_GarrisonHold.IsCoverApproach(body) ||
-			KK_GarrisonHold.IsCoverApproach(owner) ||
+			KK_GarrisonHold.IsCoverScramble(body) ||
+			KK_GarrisonHold.IsCoverScramble(owner) ||
 			KKCRX_IsTakeCoverLocked(body) ||
 			KKCRX_IsTakeCoverLocked(owner) ||
 			KK_GarrisonHold.IsBoundSprint(body) ||
@@ -1687,6 +1725,20 @@ void KKCRX_HoldEngageStop(IEntity soldier)
 		utility.m_CombatMoveState.CancelRequest();
 
 	utility.m_CombatMoveState.m_bAimAtTarget = false;
+}
+
+// Cover approach with the sprint off. That is the path wait, the settle
+// onto the spot, and a barrel backoff. The sprint itself is not this.
+bool KKCRX_CoverCombatMove(IEntity soldier)
+{
+	if (!soldier)
+		return false;
+
+	if (KK_GarrisonHold.IsCoverScramble(soldier))
+		return false;
+
+	return KK_GarrisonHold.IsCoverApproach(soldier) ||
+		KK_GarrisonHold.IsCoverSnap(soldier);
 }
 
 bool KKCRX_IsTakeCoverLocked(IEntity soldier)
