@@ -930,20 +930,20 @@ modded class SCR_AIMoveIndividuallyBehavior
 			(m_Utility && KKCRX_OwnsMove(m_Utility.GetOwner()));
 		if (ownsMove)
 		{
-			float ownedScore = vanilla.CustomEvaluate();
-			IEntity owned = body;
-			if (!owned && m_Utility)
-				owned = m_Utility.GetOwner();
+			float moveScore = vanilla.CustomEvaluate();
+			IEntity mover = body;
+			if (!mover && m_Utility)
+				mover = m_Utility.GetOwner();
 
 			// Until the cover path is ready, and on the last step onto
 			// the spot, the combat move is the travel. The sprint still
 			// keeps that flag off.
-			if (KKCRX_CoverCombatMove(owned) || (m_Utility && KKCRX_CoverCombatMove(m_Utility.GetOwner())))
+			if (KKCRX_CoverCombatMove(mover) || (m_Utility && KKCRX_CoverCombatMove(m_Utility.GetOwner())))
 				m_bUseCombatMove = true;
 			else
 				m_bUseCombatMove = false;
 
-			return ownedScore;
+			return moveScore;
 		}
 
 		// Take cover's own move has to keep running. A bound sprint does too.
