@@ -662,10 +662,21 @@ modded class SCR_AICombatComponent
 			outCurrentTarget = null;
 			outSelectedTargetChanged = false;
 			vector lane;
-			if (KK_GarrisonHold.GetSprintLook(sprinting, lane))
+			if (KK_GarrisonHold.IsCoverScramble(sprinting))
+			{
+				if (KK_GarrisonHold.CoverSprintLook(sprinting, lane))
+					m_SelectedTargetDestinationPos = lane;
+				else
+					m_SelectedTargetDestinationPos = KK_GarrisonHold.LevelAimPoint(sprinting);
+			}
+			else if (KK_GarrisonHold.GetSprintLook(sprinting, lane))
+			{
 				m_SelectedTargetDestinationPos = lane;
+			}
 			else if (KK_GarrisonHold.SprintFacing(sprinting, lane))
+			{
 				m_SelectedTargetDestinationPos = lane;
+			}
 			return;
 		}
 
@@ -2513,10 +2524,26 @@ modded class SCR_AILookAction
 			if (m_Utility)
 				body = m_Utility.m_OwnerEntity;
 
-			bool haveLane = KK_GarrisonHold.GetSprintLook(body, lane);
-			if (!haveLane && m_Utility)
-				haveLane = KK_GarrisonHold.GetSprintLook(m_Utility.GetOwner(), lane);
+			// The cover dash looks down the cover line. Dropping the look
+			// left the last enemy facing, and that strafe will not sprint.
+			bool coverDash =
+				KK_GarrisonHold.IsCoverScramble(body) ||
+				(m_Utility && KK_GarrisonHold.IsCoverScramble(m_Utility.GetOwner()));
+			bool haveLane;
+			if (coverDash)
+			{
+				haveLane = KK_GarrisonHold.CoverSprintLook(body, lane);
+				if (!haveLane && m_Utility)
+					haveLane = KK_GarrisonHold.CoverSprintLook(m_Utility.GetOwner(), lane);
+			}
+			else
+			{
+				haveLane = KK_GarrisonHold.GetSprintLook(body, lane);
+				if (!haveLane && m_Utility)
+					haveLane = KK_GarrisonHold.GetSprintLook(m_Utility.GetOwner(), lane);
+			}
 
+			bool pendingRestart = m_bRestartLook;
 			m_bCancelLook = false;
 			m_bRestartLook = false;
 
@@ -2532,8 +2559,11 @@ modded class SCR_AILookAction
 			}
 
 			// Once, to take the head off the enemy. After that the point
-			// moves with him and the turn is not started again.
-			bool restart = !m_bKKLaneHeld;
+			// moves with him and the turn is not started again. A corner
+			// moves that point a long way, and that turn has to start again.
+			bool restart = !m_bKKLaneHeld || pendingRestart;
+			if (!restart && vector.Distance(m_vPosition, lane) > 3)
+				restart = true;
 			m_bKKLaneHeld = true;
 
 			outCanLook = true;
@@ -2612,6 +2642,16 @@ modded class SCR_AILookAction
 
 	override void Cancel()
 	{
+		// The cover line is the look. Cancelling it leaves the last enemy
+		// facing, and the dash strafes.
+		if (m_Utility &&
+			(
+				KK_GarrisonHold.IsCoverScramble(m_Utility.m_OwnerEntity) ||
+				KK_GarrisonHold.IsCoverScramble(m_Utility.GetOwner())
+			)
+		)
+			return;
+
 		if (KKCRX_EngageLookHeld())
 			return;
 
