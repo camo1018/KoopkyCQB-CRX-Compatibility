@@ -899,8 +899,8 @@ modded class SCR_AIMoveIndividuallyBehavior
 			body = m_Utility.m_OwnerEntity;
 
 		if (
-			KK_GarrisonHold.HealingNow(body) ||
-			(m_Utility && KK_GarrisonHold.HealingNow(m_Utility.GetOwner()))
+			KK_GarrisonHold.HealHolding(body) ||
+			(m_Utility && KK_GarrisonHold.HealHolding(m_Utility.GetOwner()))
 		)
 		{
 			KK_GarrisonHold.HoldForHeal(body);
@@ -1143,7 +1143,7 @@ modded class SCR_AICombatMoveLogicBase
 		if (owner)
 			body = owner.GetControlledEntity();
 
-		if (KK_GarrisonHold.HealingNow(body) || KK_GarrisonHold.HealingNow(owner))
+		if (KK_GarrisonHold.HealHolding(body) || KK_GarrisonHold.HealHolding(owner))
 		{
 			if (m_State && m_State.IsExecutingRequest())
 				m_State.CancelRequest();
@@ -2136,7 +2136,7 @@ modded class SCR_AICharacterSetMovementSpeed
 		// mod, so put the order's speed back here. A bound still has to be
 		// a sprint, and a recall a run. The rifle-up node can sit on a tree
 		// CRX no longer uses for this step, so the jog and the hold raise here.
-		if (KK_GarrisonHold.HealingNow(body) || KK_GarrisonHold.HealingNow(owner))
+		if (KK_GarrisonHold.HealHolding(body) || KK_GarrisonHold.HealHolding(owner))
 		{
 			IEntity healer = body;
 			if (!healer)
