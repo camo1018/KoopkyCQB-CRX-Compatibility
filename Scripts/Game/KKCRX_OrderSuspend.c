@@ -1,5 +1,5 @@
 // Pauses the CRX group and soldier settings that walk men off a Clear, Garrison,
-// or Take cover order. The saved values are written back when the last such
+// or Attack order. The saved values are written back when the last such
 // order on that group ends.
 
 class KKCRX_SoldierDanger
@@ -20,6 +20,7 @@ class KKCRX_GroupSuspend
 	int m_iCombatCoverChance;
 	bool m_bGlobalExclude;
 	bool m_bCombatFrozen;
+	bool m_bRouteLocked;
 
 	bool m_bHadConfig;
 	CRX_EAIReturnToPositionOriginType m_eConfigReturnToPosition;
@@ -57,7 +58,28 @@ class KKCRX_OrderSuspend
 		return state && state.m_bCombatFrozen;
 	}
 
-	static bool Suspend(SCR_AIGroup group, bool freezeCombatMove = false)
+	static bool IsRouteLocked(SCR_AIGroup group)
+	{
+		if (!group)
+			return false;
+
+		KKCRX_GroupSuspend state = s_mGroups.Get(group);
+		return state && state.m_bRouteLocked;
+	}
+
+	static void SetRouteLock(SCR_AIGroup group, bool locked)
+	{
+		if (!group || !Replication.IsServer())
+			return;
+
+		KKCRX_GroupSuspend state = s_mGroups.Get(group);
+		if (!state)
+			return;
+
+		state.m_bRouteLocked = locked;
+	}
+
+	static bool Suspend(SCR_AIGroup group, bool freezeCombatMove = false, bool routeLock = false)
 	{
 		if (!group || !Replication.IsServer() || !IsEnabled())
 			return false;
@@ -78,6 +100,8 @@ class KKCRX_OrderSuspend
 		ApplyLimits(group, groupInfo);
 		if (freezeCombatMove)
 			FreezeCombatMove(group, groupInfo, state);
+		if (routeLock)
+			state.m_bRouteLocked = true;
 
 		CaptureSoldiers(group, state);
 
@@ -200,7 +224,7 @@ class KKCRX_OrderSuspend
 		config.m_bConfigFilesSettingsOverrideExclude = true;
 	}
 
-	// Take cover keeps moving through a fight. CRX combat move and cover
+	// An attack keeps moving through a fight. CRX combat move and cover
 	// search would walk that push off the route, so those chances go to 0
 	// while the order still owns the move. Resume puts the saved chances back.
 	protected static void FreezeCombatMove(
@@ -301,7 +325,7 @@ class KKCRX_OrderSuspend
 
 modded class SCR_BaseGameMode
 {
-	[Attribute("1", UIWidgets.CheckBox, "While a Clear, Garrison, or Take cover order is running, pause the CRX settings that pull soldiers off that order.", category: "Koopky CQB CRX")]
+	[Attribute("1", UIWidgets.CheckBox, "While a Clear, Garrison, or Attack order is running, pause the CRX settings that pull soldiers off that order.", category: "Koopky CQB CRX")]
 	protected bool m_bKKCRX_SuspendDuringOrders;
 
 	bool KKCRX_GetSuspendDuringOrders()
@@ -500,9 +524,7 @@ modded class KK_AttackActivity
 
 	protected void KKCRX_SyncSuspend()
 	{
-		// The fight at the point belongs to CRX again. A push or a bound
-		// still holds those settings off. One man running back does not.
-		if (!IsTakeCover() || KKCRX_FightYielded())
+		if (!IsLive())
 		{
 			KKCRX_TryResume();
 			return;
@@ -512,11 +534,11 @@ modded class KK_AttackActivity
 			KKCRX_TrySuspend();
 		else
 			KKCRX_OrderSuspend.CaptureLateSoldiers(m_Group);
-	}
 
-	protected bool KKCRX_FightYielded()
-	{
-		return ReleasedToFight();
+		// Take cover still owns the route until the squad is handed the
+		// point. Advance and Bound keep CRX combat move off without that
+		// route lock, so CRX can still shoot when engage is not holding him.
+		KKCRX_OrderSuspend.SetRouteLock(m_Group, IsTakeCover() && !ReleasedToFight());
 	}
 
 	protected void KKCRX_TrySuspend()
@@ -525,26 +547,24 @@ modded class KK_AttackActivity
 			m_bKKCRX_Suspended ||
 			m_bFinished ||
 			m_bCancelled ||
-			!m_AttackWaypoint ||
-			!IsTakeCover()
+			!m_AttackWaypoint
 		)
 		{
 			return;
 		}
 
-		if (KKCRX_OrderSuspend.Suspend(m_Group, true))
+		if (KKCRX_OrderSuspend.Suspend(m_Group, true, IsTakeCover() && !ReleasedToFight()))
 			m_bKKCRX_Suspended = true;
 	}
 
 	// A restart that keeps this same activity is not a handoff. CRX stays
-	// paused until the order ends, unless a man at the point has been
-	// given to the fight.
+	// paused until the order ends.
 	protected void KKCRX_TryResume()
 	{
 		if (!m_bKKCRX_Suspended)
 			return;
 
-		if (IsLive() && !ReleasedToFight())
+		if (IsLive())
 			return;
 
 		m_bKKCRX_Suspended = false;
@@ -725,6 +745,9 @@ modded class SCR_AICombatComponent
 		if (KKCRX_RifleStaysUp(GetOwner(), null))
 			return;
 
+		if (KK_GarrisonHold.IsAttackSearch(GetOwner()))
+			return;
+
 		super.TryRearming();
 	}
 }
@@ -825,7 +848,14 @@ modded class SCR_AIAttackBehavior
 			KK_GarrisonHold.GetApproachGoal(character, approachGoal) ||
 			KK_GarrisonHold.GetApproachGoal(agentEntity, approachGoal);
 
-		if (clearingInside || pinned || engageStop || doorFiring)
+		bool onAttack =
+			KK_GarrisonHold.IsAttackSearch(character) ||
+			KK_GarrisonHold.IsAttackSearch(agentEntity);
+		bool coverMove =
+			KKCRX_CoverCombatMove(character) ||
+			KKCRX_CoverCombatMove(agentEntity);
+
+		if (clearingInside || pinned || engageStop || doorFiring || (onAttack && !coverMove))
 		{
 			m_bUseCombatMove = false;
 			if (KK_GarrisonHold.IsPinned(character))
@@ -1184,6 +1214,8 @@ modded class SCR_AICombatMoveLogicBase
 			KK_GarrisonHold.IsCoverScramble(owner) ||
 			KKCRX_IsTakeCoverLocked(body) ||
 			KKCRX_IsTakeCoverLocked(owner) ||
+			KK_GarrisonHold.IsAttackSearch(body) ||
+			KK_GarrisonHold.IsAttackSearch(owner) ||
 			KK_GarrisonHold.IsBoundSprint(body) ||
 			KK_GarrisonHold.IsBoundSprint(owner) ||
 			KK_GarrisonHold.IsRecalled(body) ||
@@ -1407,7 +1439,7 @@ modded class SCR_AIDangerReaction_ProjectileHit
 {
 	override bool PerformReaction(notnull SCR_AIUtilityComponent utility, notnull SCR_AIThreatSystem threatSystem, AIDangerEvent dangerEvent, int dangerEventCount)
 	{
-		if (KKCRX_HouseOwns(utility.m_OwnerEntity) || KKCRX_HouseOwns(utility.GetOwner()) || KKCRX_IsHoldingPost(utility.m_OwnerEntity) || KKCRX_IsReloadDash(utility.m_OwnerEntity) || KKCRX_IsTakeCoverLocked(utility.m_OwnerEntity) || KK_GarrisonHold.IsRecalled(utility.m_OwnerEntity))
+		if (KKCRX_HouseOwns(utility.m_OwnerEntity) || KKCRX_HouseOwns(utility.GetOwner()) || KKCRX_IsHoldingPost(utility.m_OwnerEntity) || KKCRX_IsReloadDash(utility.m_OwnerEntity) || KKCRX_IsTakeCoverLocked(utility.m_OwnerEntity) || KK_GarrisonHold.IsRecalled(utility.m_OwnerEntity) || KK_GarrisonHold.IsAttackSearch(utility.m_OwnerEntity) || KK_GarrisonHold.IsAttackSearch(utility.GetOwner()))
 			return true;
 
 		return super.PerformReaction(utility, threatSystem, dangerEvent, dangerEventCount);
@@ -1418,7 +1450,7 @@ modded class SCR_AIDangerReaction_DamageTaken
 {
 	override bool PerformReaction(notnull SCR_AIUtilityComponent utility, notnull SCR_AIThreatSystem threatSystem, AIDangerEvent dangerEvent, int dangerEventCount)
 	{
-		if (KKCRX_HouseOwns(utility.m_OwnerEntity) || KKCRX_HouseOwns(utility.GetOwner()) || KKCRX_IsHoldingPost(utility.m_OwnerEntity) || KKCRX_IsReloadDash(utility.m_OwnerEntity) || KKCRX_IsTakeCoverLocked(utility.m_OwnerEntity) || KK_GarrisonHold.IsRecalled(utility.m_OwnerEntity))
+		if (KKCRX_HouseOwns(utility.m_OwnerEntity) || KKCRX_HouseOwns(utility.GetOwner()) || KKCRX_IsHoldingPost(utility.m_OwnerEntity) || KKCRX_IsReloadDash(utility.m_OwnerEntity) || KKCRX_IsTakeCoverLocked(utility.m_OwnerEntity) || KK_GarrisonHold.IsRecalled(utility.m_OwnerEntity) || KK_GarrisonHold.IsAttackSearch(utility.m_OwnerEntity) || KK_GarrisonHold.IsAttackSearch(utility.GetOwner()))
 			return true;
 
 		return super.PerformReaction(utility, threatSystem, dangerEvent, dangerEventCount);
@@ -1429,7 +1461,7 @@ modded class SCR_AIDangerReaction_Explosion
 {
 	override bool PerformReaction(notnull SCR_AIUtilityComponent utility, notnull SCR_AIThreatSystem threatSystem, AIDangerEvent dangerEvent, int dangerEventCount)
 	{
-		if (KKCRX_HouseOwns(utility.m_OwnerEntity) || KKCRX_HouseOwns(utility.GetOwner()) || KKCRX_IsHoldingPost(utility.m_OwnerEntity) || KKCRX_IsReloadDash(utility.m_OwnerEntity) || KKCRX_IsTakeCoverLocked(utility.m_OwnerEntity) || KK_GarrisonHold.IsRecalled(utility.m_OwnerEntity))
+		if (KKCRX_HouseOwns(utility.m_OwnerEntity) || KKCRX_HouseOwns(utility.GetOwner()) || KKCRX_IsHoldingPost(utility.m_OwnerEntity) || KKCRX_IsReloadDash(utility.m_OwnerEntity) || KKCRX_IsTakeCoverLocked(utility.m_OwnerEntity) || KK_GarrisonHold.IsRecalled(utility.m_OwnerEntity) || KK_GarrisonHold.IsAttackSearch(utility.m_OwnerEntity) || KK_GarrisonHold.IsAttackSearch(utility.GetOwner()))
 			return true;
 
 		return super.PerformReaction(utility, threatSystem, dangerEvent, dangerEventCount);
@@ -1463,6 +1495,9 @@ bool KKCRX_OwnsMove(IEntity soldier)
 		KK_GarrisonHold.IsBoundSprint(soldier) ||
 		KK_GarrisonHold.IsRecalled(soldier)
 	)
+		return true;
+
+	if (KK_GarrisonHold.IsAttackSearch(soldier))
 		return true;
 
 	return KK_GarrisonHold.AttackWeaponStaysUp(soldier);
@@ -1763,7 +1798,7 @@ bool KKCRX_IsTakeCoverLocked(IEntity soldier)
 	if (!group)
 		group = SCR_AIGroup.Cast(agent.GetParentGroup());
 
-	return KKCRX_OrderSuspend.IsCombatFrozen(group);
+	return KKCRX_OrderSuspend.IsRouteLocked(group);
 }
 
 // The bound, the walk back, and a door wait are still the order's move.
@@ -1828,7 +1863,9 @@ modded class SCR_AIAvoidCharacterBehavior
 				KK_GarrisonHold.IsCoverApproach(m_Utility.m_OwnerEntity) ||
 				KK_GarrisonHold.IsCoverApproach(m_Utility.GetOwner()) ||
 				KK_GarrisonHold.IsRecalled(m_Utility.m_OwnerEntity) ||
-				KK_GarrisonHold.IsRecalled(m_Utility.GetOwner())
+				KK_GarrisonHold.IsRecalled(m_Utility.GetOwner()) ||
+				KK_GarrisonHold.IsAttackSearch(m_Utility.m_OwnerEntity) ||
+				KK_GarrisonHold.IsAttackSearch(m_Utility.GetOwner())
 			)
 		)
 		{
@@ -1847,6 +1884,15 @@ modded class SCR_AIRetreatFromTargetBehavior
 		// Knowing the target is there, without a sight line, is enough for
 		// this to walk him back. A clear keeps the route.
 		if (KK_GarrisonHold.ClearerPushing(m_Utility))
+			return 0;
+
+		if (
+			m_Utility &&
+			(
+				KK_GarrisonHold.IsAttackSearch(m_Utility.m_OwnerEntity) ||
+				KK_GarrisonHold.IsAttackSearch(m_Utility.GetOwner())
+			)
+		)
 			return 0;
 
 		return super.CustomEvaluate();
@@ -1876,7 +1922,9 @@ modded class SCR_AIRetreatWhileLookAtBehavior
 				KK_GarrisonHold.IsCoverApproach(m_Utility.m_OwnerEntity) ||
 				KK_GarrisonHold.IsCoverApproach(m_Utility.GetOwner()) ||
 				KK_GarrisonHold.IsRecalled(m_Utility.m_OwnerEntity) ||
-				KK_GarrisonHold.IsRecalled(m_Utility.GetOwner())
+				KK_GarrisonHold.IsRecalled(m_Utility.GetOwner()) ||
+				KK_GarrisonHold.IsAttackSearch(m_Utility.m_OwnerEntity) ||
+				KK_GarrisonHold.IsAttackSearch(m_Utility.GetOwner())
 			)
 		)
 		{
